@@ -1,0 +1,19 @@
+﻿@{
+    ViewData["Title"] = "Processing";
+}
+<h2>Processing</h2>
+@if (TempData["msg"] != null)
+{
+    <div class="alert alert-info">@TempData["msg"]</div>
+}
+
+<form asp-controller="Processing" asp-action="RunStep1" method="post">
+    <button class="btn btn-primary">Run Step 1 (Per-file rasters + mosaics)</button>
+    @Html.AntiForgeryToken()
+</form>
+
+<p class="mt-3 text-muted">Outputs will appear under OutputDir. Check logs for progress.</p>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

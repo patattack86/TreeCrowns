@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36327.8 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TreeCrowns", "TreeCrowns\TreeCrowns.csproj", "{435D7EEC-D39E-4F24-A719-7F1A292EBB23}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{435D7EEC-D39E-4F24-A719-7F1A292EBB23}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{435D7EEC-D39E-4F24-A719-7F1A292EBB23}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{435D7EEC-D39E-4F24-A719-7F1A292EBB23}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{435D7EEC-D39E-4F24-A719-7F1A292EBB23}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {D54D5F6D-0212-404A-9CBD-653E52FF3FE7}
+	EndGlobalSection
+EndGlobal
