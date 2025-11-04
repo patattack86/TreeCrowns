@@ -1,19 +1,64 @@
 ﻿@{
     ViewData["Title"] = "Processing";
 }
+
 <h2>Processing</h2>
+
 @if (TempData["msg"] != null)
 {
     <div class="alert alert-info">@TempData["msg"]</div>
 }
 
-<form asp-controller="Processing" asp-action="RunStep1" method="post">
-    <button class="btn btn-primary">Run Step 1 (Per-file rasters + mosaics)</button>
+<!-- Step 1 -->
+<form id="formStep1" asp-controller="Processing" asp-action="RunStep1" method="post" class="mb-3">
     @Html.AntiForgeryToken()
+    <button id="btnStep1" type="submit" class="btn btn-primary">
+        Run Step 1 (Per-file rasters + mosaics)
+    </button>
 </form>
 
-<p class="mt-3 text-muted">Outputs will appear under OutputDir. Check logs for progress.</p>
+<!-- Segmentation -->
+<form id="formSeg" asp-controller="Processing" asp-action="RunSegmentation" method="post" class="mb-3">
+    @Html.AntiForgeryToken()
+    <button id="btnSeg" type="submit" class="btn btn-success">
+        Run Segmentation (SLIC → RAG)
+    </button>
+</form>
+
+<p class="text-muted">
+    Step 1 builds DTM/DSM/COUNT and nDSM for each LAS/LAZ and then creates VRT mosaics.
+    Segmentation reads <code>ndsm.vrt</code> + <code>count.vrt</code> and writes <code>segments.geojson</code>.
+</p>
 
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const formStep1 = document.getElementById('formStep1');
+            const btnStep1  = document.getElementById('btnStep1');
+            const formSeg   = document.getElementById('formSeg');
+            const btnSeg    = document.getElementById('btnSeg');
+
+            function wireSingleSubmit(form, btn, busyText) {
+                if (!form || !btn) return;
+
+                form.addEventListener('submit', function () {
+                    // if already marked busy, just let it submit again (no preventDefault)
+                    if (form.dataset.busy === '1') return;
+
+                    form.dataset.busy = '1';
+                    btn.disabled = true;
+                    btn.textContent = busyText || 'Processing…';
+
+                    // also disable any other submit controls in the form
+                    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(el => {
+                        if (el !== btn) el.disabled = true;
+                    });
+                });
+            }
+
+            wireSingleSubmit(formStep1, btnStep1, 'Queuing…');
+            wireSingleSubmit(formSeg,   btnSeg,   'Queuing…');
+        });
+    </script>
 }

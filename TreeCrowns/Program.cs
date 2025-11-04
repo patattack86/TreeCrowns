@@ -14,7 +14,7 @@ builder.Services.AddSingleton<ProcessingRunner>();
 builder.Services.AddHostedService<ProcessingWorker>();
 
 // Add services to the container.
-builder.Services.AddControllersWithViews();
+//builder.Services.AddControllersWithViews();
 builder.Services.Configure<ProcessingOptions>(builder.Configuration.GetSection("Processing"));
 
 var app = builder.Build();

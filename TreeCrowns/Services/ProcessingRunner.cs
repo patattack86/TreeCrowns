@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Configuration;
 using System.Diagnostics;
+using System.Globalization;
 
 namespace TreeCrowns.Services
 {
@@ -11,17 +12,22 @@ namespace TreeCrowns.Services
         public async Task RunStep1Async(CancellationToken ct)
         {
             var p = _cfg.GetSection("Processing");
-            string inDir = p["InputDir"]!, outDir = p["OutputDir"]!;
-            string python = p["PythonPath"]!, pdal = p["PdalPath"]!;
-            string gdalCalc = p["GdalCalc"]!, gdalBuildVrt = p["GdalBuildVrt"]!;
-            string gdalTranslate = p["GdalTranslate"]!, gdalAddo = p["GdalAddo"]!;
+            string inDir = p["InputDir"]!;
+            string outDir = p["OutputDir"]!;
+            string python = p["PythonPath"]!;
+            string pdal = p["PdalPath"]!;
+            string gdalCalc = p["GdalCalc"]!;
+            string gdalBuildVrt = p["GdalBuildVrt"]!;
+            string gdalTranslate = p["GdalTranslate"]!;
+            string gdalAddo = p["GdalAddo"]!;
             string crs = p["TargetCRS"]!;
-            double cell = double.Parse(p["CellSize"]!, System.Globalization.CultureInfo.InvariantCulture);
+            double cell = double.Parse(p["CellSize"]!, CultureInfo.InvariantCulture);
 
             Directory.CreateDirectory(outDir);
 
             var lasFiles = Directory.EnumerateFiles(inDir, "*.la?", SearchOption.TopDirectoryOnly).ToList();
-            if (!lasFiles.Any()) throw new InvalidOperationException($"No LAS/LAZ in {inDir}");
+            if (!lasFiles.Any())
+                throw new InvalidOperationException($"No LAS/LAZ in {inDir}");
 
             foreach (var las in lasFiles)
             {
@@ -40,28 +46,32 @@ namespace TreeCrowns.Services
                 await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct);
                 await RunPdalPipelineAsync(pdal, "Pipelines/count.json", las, crs, cnt, cell, tileOut, ct);
 
-                // nDSM = DSM - DTM
-                var args = $"\"{gdalCalc}\" -A \"{dsm}\" -B \"{dtm}\" --outfile=\"{nds}\" --calc=\"A-B\" --NoDataValue=-9999";
-                await RunProcessAsync(python, args, tileOut, ct);
+                // nDSM = DSM - DTM (use RunToolAsync to support .py or .exe)
+                var ndsmArgs = $"-A \"{dsm}\" -B \"{dtm}\" --outfile=\"{nds}\" --calc=\"A-B\" --NoDataValue=-9999";
+                await RunToolAsync(gdalCalc, python, ndsmArgs, tileOut, ct);
             }
 
-            // Build VRTs
-            await RunProcessAsync(python, $"\"{gdalBuildVrt}\" dsm.vrt  \"{Path.Combine(outDir, "*", "dsm.tif")}\"", outDir, ct);
-            await RunProcessAsync(python, $"\"{gdalBuildVrt}\" dtm.vrt  \"{Path.Combine(outDir, "*", "dtm.tif")}\"", outDir, ct);
-            await RunProcessAsync(python, $"\"{gdalBuildVrt}\" ndsm.vrt \"{Path.Combine(outDir, "*", "ndsm.tif")}\"", outDir, ct);
-            await RunProcessAsync(python, $"\"{gdalBuildVrt}\" count.vrt \"{Path.Combine(outDir, "*", "numberofpoints.tif")}\"", outDir, ct);
+            // ---- Build VRT mosaics ----
+            await BuildVrtAsync("dsm", outDir, gdalBuildVrt, python, ct);
+            await BuildVrtAsync("dtm", outDir, gdalBuildVrt, python, ct);
+            await BuildVrtAsync("ndsm", outDir, gdalBuildVrt, python, ct);
+            await BuildVrtAsync("numberofpoints", outDir, gdalBuildVrt, python, ct);
 
-            // await RunProcessAsync(gdalTranslate, "dsm.vrt dsm_mosaic.tif -co TILED=YES -co COMPRESS=LZW -co BIGTIFF=YES", outDir, ct);
-            // await RunProcessAsync(gdalAddo, "dsm_mosaic.tif 2 4 8 16", outDir, ct);
+            // Optional: translate + add pyramids (example for DSM)
+            // await TranslateAndPyramidAsync("dsm.vrt", "dsm_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
+            // await TranslateAndPyramidAsync("dtm.vrt", "dtm_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
+            // await TranslateAndPyramidAsync("ndsm.vrt","ndsm_mosaic.tif",outDir, gdalTranslate, gdalAddo, ct);
         }
 
-        private async Task RunPdalPipelineAsync(string pdalExe, string templateRelPath, string las, string crs, string outTif, double cell, string workingDir, CancellationToken ct)
+        private async Task RunPdalPipelineAsync(
+            string pdalExe, string templateRelPath, string las, string crs, string outTif, double cell,
+            string workingDir, CancellationToken ct)
         {
             var tpl = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, templateRelPath), ct);
             tpl = tpl.Replace("${LAS}", las.Replace("\\", "/"))
                      .Replace("${CRS}", crs)
                      .Replace("${OUT}", outTif.Replace("\\", "/"))
-                     .Replace("${CELL}", cell.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                     .Replace("${CELL}", cell.ToString(CultureInfo.InvariantCulture));
 
             var tmpJson = Path.ChangeExtension(outTif, ".json");
             await File.WriteAllTextAsync(tmpJson, tpl, ct);
@@ -69,7 +79,108 @@ namespace TreeCrowns.Services
             await RunProcessAsync(pdalExe, $"pipeline \"{tmpJson}\"", workingDir, ct);
         }
 
-        private static async Task RunProcessAsync(string fileName, string args, string workingDir, CancellationToken ct)
+
+        /// Runs a tool that may be a .py or a native .exe.
+        private async Task RunToolAsync(string toolPath, string pythonPath, string args, string workingDir, CancellationToken ct)
+        {
+            if (toolPath.EndsWith(".py", StringComparison.OrdinalIgnoreCase))
+            {
+                await RunProcessAsync(pythonPath, $"\"{toolPath}\" {args}", workingDir, ct);
+            }
+            else
+            {
+                await RunProcessAsync(toolPath, args, workingDir, ct);
+            }
+        }
+
+
+        /// Builds a VRT for all per-tile TIFFs of a given surface name using -input_file_list.
+        /// surfaceName: e.g., "dsm", "dtm", "ndsm", or "numberofpoints"
+        private async Task BuildVrtAsync(string surfaceName, string outDir, string gdalBuildVrt, string pythonPath, CancellationToken ct)
+        {
+            // Find all ...\surfaceName.tif under outDir
+            var tifs = Directory.EnumerateFiles(outDir, $"{surfaceName}.tif", SearchOption.AllDirectories).ToList();
+            if (!tifs.Any()) return;
+
+            // Write list file (one path per line)
+            var listPath = Path.Combine(outDir, $"{surfaceName}_list.txt");
+            await File.WriteAllLinesAsync(listPath, tifs, ct);
+
+            // gdalbuildvrt -input_file_list "<list.txt>" "<surfaceName>.vrt"
+            var args = $"-input_file_list \"{listPath}\" \"{surfaceName}.vrt\"";
+            await RunToolAsync(gdalBuildVrt, pythonPath, args, outDir, ct);
+        }
+
+        public async Task RunSegmentationAsync(CancellationToken ct)
+        {
+            var p = _cfg.GetSection("Processing");
+            var s = _cfg.GetSection("Segmentation");
+
+            // Script + python
+            string python = p["PythonPath"]!;
+            string segScript = Path.Combine(AppContext.BaseDirectory, "Processors", "segment_superpixels.py");
+            if (!File.Exists(segScript))
+                throw new FileNotFoundException($"Segmentation script not found at {segScript}");
+
+            // Inputs/outputs (VRTs from Step 1)
+            string vrtDir = s["UseVrtFolder"] ?? p["OutputDir"]!;
+            string ndsmVrt = Path.Combine(vrtDir, "ndsm.vrt");
+            string countVrt = File.Exists(Path.Combine(vrtDir, "count.vrt"))
+                                ? Path.Combine(vrtDir, "count.vrt")
+                                : Path.Combine(vrtDir, "numberofpoints.vrt");
+
+            // Merged output name
+            string outPath = Path.Combine(vrtDir, s["OutName"] ?? "segments.geojson");
+
+            // SLIC (raw) output name (optional override)
+            string outSlic = s["SlicOutName"];
+            if (string.IsNullOrWhiteSpace(outSlic))
+            {
+                // default to <OutName>_slic.geojson
+                var baseName = Path.GetFileNameWithoutExtension(outPath);
+                outSlic = baseName + "_slic.geojson";
+            }
+            // ensure it lands in the same folder as the VRTs
+            outSlic = Path.Combine(vrtDir, outSlic);
+
+            // Sanity checks
+            if (!File.Exists(ndsmVrt))
+                throw new FileNotFoundException($"Missing {ndsmVrt}. Run Step 1 to build VRTs first.");
+            if (!File.Exists(countVrt))
+                throw new FileNotFoundException($"Missing {countVrt}. Run Step 1 to build VRTs first.");
+
+            // Parameters
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            int segments = int.Parse(s["Segments"] ?? "8000", inv);
+            double compactness = double.Parse(s["Compactness"] ?? "10.0", inv);
+            double sigma = double.Parse(s["Sigma"] ?? "1.0", inv);
+            double mergeThr = double.Parse(s["MergeThreshold"] ?? "0.08", inv);
+            double minArea = double.Parse(s["MinAreaM2"] ?? "4.0", inv);
+
+            // Build args (note: no more weight_height/weight_density)
+            var args =
+                $"\"{segScript}\" " +
+                $"--ndsm \"{ndsmVrt}\" --count \"{countVrt}\" " +
+                $"--out \"{outPath}\" --out_slic \"{outSlic}\" " +
+                $"--segments {segments} --compactness {compactness} --sigma {sigma} " +
+                $"--merge_threshold {mergeThr} --min_area_m2 {minArea}";
+
+            await RunProcessAsync(python, args, vrtDir, ct);
+        }
+
+        private async Task TranslateAndPyramidAsync(
+            string vrtName, string tifName, string outDir,
+            string gdalTranslate, string gdalAddo, CancellationToken ct)
+        {
+            var translateArgs = $"\"{vrtName}\" \"{tifName}\" -co TILED=YES -co COMPRESS=LZW -co BIGTIFF=YES";
+            await RunProcessAsync(gdalTranslate, translateArgs, outDir, ct);
+
+            var addoArgs = $"\"{tifName}\" 2 4 8 16";
+            await RunProcessAsync(gdalAddo, addoArgs, outDir, ct);
+        }
+
+
+        private async Task RunProcessAsync(string fileName, string args, string workingDir, CancellationToken ct)
         {
             var psi = new ProcessStartInfo(fileName, args)
             {
@@ -79,6 +190,26 @@ namespace TreeCrowns.Services
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+
+            // Pull Env block from config
+            var envSection = _cfg.GetSection("Processing").GetSection("Env");
+            if (envSection.Exists())
+            {
+                // Prepend PATH (very important for GDAL/PROJ DLLs on Windows)
+                var prefix = envSection["PATH_PREFIX"];
+                if (!string.IsNullOrWhiteSpace(prefix))
+                {
+                    var currentPath = psi.EnvironmentVariables["PATH"] ?? Environment.GetEnvironmentVariable("PATH") ?? "";
+                    psi.EnvironmentVariables["PATH"] = prefix + ";" + currentPath;
+                }
+
+                // Set GDAL/PROJ vars
+                var gdalData = envSection["GDAL_DATA"];
+                var projLib = envSection["PROJ_LIB"];
+                if (!string.IsNullOrWhiteSpace(gdalData)) psi.EnvironmentVariables["GDAL_DATA"] = gdalData;
+                if (!string.IsNullOrWhiteSpace(projLib)) psi.EnvironmentVariables["PROJ_LIB"] = projLib;
+            }
+
             using var proc = new Process { StartInfo = psi };
             proc.Start();
             var stdout = await proc.StandardOutput.ReadToEndAsync();
@@ -87,5 +218,8 @@ namespace TreeCrowns.Services
             if (proc.ExitCode != 0)
                 throw new Exception($"{Path.GetFileName(fileName)} failed ({proc.ExitCode})\n{stderr}\n{stdout}");
         }
+
+
+
     }
 }

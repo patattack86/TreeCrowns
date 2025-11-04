@@ -8,8 +8,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Remove="Processors\segment_superpixels.py" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Processors\segment_superpixels.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Data\" />
-    <Folder Include="Processers\" />
   </ItemGroup>
 
   <ItemGroup>
