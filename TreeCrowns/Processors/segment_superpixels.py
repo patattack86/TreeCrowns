@@ -72,17 +72,20 @@ def merge_mean_color(G, src, dst):
 def main(a):
     ndsm, prof = read_band(a.ndsm)
     cnt,  _    = read_band(a.count)
+    #new line adding slope
+    slp,  _    = read_band(a.slope)
 
     # Feature stack (all normalized to [0,1])
     h  = nan_to_num01(ndsm)
     d  = nan_to_num01(cnt)
     t  = nan_to_num01(local_std(ndsm, size=3))  # simple texture
+    s  = nan_to_num01(slp)  # slope normalized
 
     # Build a 3-band "image" for SLIC: (height, density, texture)
     #img = np.dstack([h, d, t]).astype("float32")
 
     # 3band stack make height dominant
-    img = np.dstack([1.5*h, 0.3*d, 1.0*t]).astype("float32")
+    img = np.dstack([1.5*h, 0.25*d, 1.0*s]).astype("float32")
 
     # Initial SLIC superpixels
     labels = slic(
@@ -124,8 +127,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--ndsm", required=True)
     p.add_argument("--count", required=True)
+    p.add_argument("--slope", required=True)      # <-- NEW slope input
     p.add_argument("--out", required=True)
-    p.add_argument("--out_slic", default=None)      # <-- NEW optional SLIC output
+    p.add_argument("--out_slic", default=None)
     p.add_argument("--segments", type=int, default=8000)
     p.add_argument("--compactness", type=float, default=10.0)
     p.add_argument("--sigma", type=float, default=1.0)

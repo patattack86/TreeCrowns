@@ -23,6 +23,18 @@ namespace TreeCrowns.Services
             string crs = p["TargetCRS"]!;
             double cell = double.Parse(p["CellSize"]!, CultureInfo.InvariantCulture);
 
+            // create settings to run slope
+            string gdalDem = p["GdalDem"]!;                              
+            var slopeSec = p.GetSection("Slope");                        
+            bool slopePercent = string.Equals(                           
+                slopeSec["Units"], "percent", StringComparison.OrdinalIgnoreCase);
+            bool slopeUseZT = string.Equals(                             
+                slopeSec["Algorithm"], "ZevenbergenThorne", StringComparison.OrdinalIgnoreCase);
+            bool slopeComputeEdges = bool.TryParse(                      
+                slopeSec["ComputeEdges"], out var ce) ? ce : true;
+            double slopeScale = double.Parse(                            
+                slopeSec["Scale"] ?? "1.0", CultureInfo.InvariantCulture);
+
             Directory.CreateDirectory(outDir);
 
             var lasFiles = Directory.EnumerateFiles(inDir, "*.la?", SearchOption.TopDirectoryOnly).ToList();
@@ -41,6 +53,7 @@ namespace TreeCrowns.Services
                 var dsm = Path.Combine(tileOut, "dsm.tif");
                 var cnt = Path.Combine(tileOut, "numberofpoints.tif");
                 var nds = Path.Combine(tileOut, "ndsm.tif");
+                var slp = Path.Combine(tileOut, "slope.tif");
 
                 await RunPdalPipelineAsync(pdal, "Pipelines/dtm.json", las, crs, dtm, cell, tileOut, ct);
                 await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct);
@@ -49,6 +62,15 @@ namespace TreeCrowns.Services
                 // nDSM = DSM - DTM (use RunToolAsync to support .py or .exe)
                 var ndsmArgs = $"-A \"{dsm}\" -B \"{dtm}\" --outfile=\"{nds}\" --calc=\"A-B\" --NoDataValue=-9999";
                 await RunToolAsync(gdalCalc, python, ndsmArgs, tileOut, ct);
+
+                // gdaldem slope <in> <out> [options]
+                var slopeArgs =
+                    $"slope \"{nds}\" \"{slp}\" " +
+                    (slopePercent ? "-p " : "") +
+                    $"-s {slopeScale.ToString(CultureInfo.InvariantCulture)} " +
+                    (slopeComputeEdges ? "-compute_edges " : "") +
+                    (slopeUseZT ? "-alg ZevenbergenThorne" : "");
+                await RunToolAsync(gdalDem, python, slopeArgs, tileOut, ct);
             }
 
             // ---- Build VRT mosaics ----
@@ -56,6 +78,7 @@ namespace TreeCrowns.Services
             await BuildVrtAsync("dtm", outDir, gdalBuildVrt, python, ct);
             await BuildVrtAsync("ndsm", outDir, gdalBuildVrt, python, ct);
             await BuildVrtAsync("numberofpoints", outDir, gdalBuildVrt, python, ct);
+            await BuildVrtAsync("slope", outDir, gdalBuildVrt, python, ct);
 
             // Optional: translate + add pyramids (example for DSM)
             // await TranslateAndPyramidAsync("dsm.vrt", "dsm_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
@@ -128,6 +151,9 @@ namespace TreeCrowns.Services
             string countVrt = File.Exists(Path.Combine(vrtDir, "count.vrt"))
                                 ? Path.Combine(vrtDir, "count.vrt")
                                 : Path.Combine(vrtDir, "numberofpoints.vrt");
+            string slopeVrt = Path.Combine(vrtDir, "slope.vrt");
+            if (!File.Exists(slopeVrt))
+                throw new FileNotFoundException($"Missing {slopeVrt}. Run Step 1 to build slope first.");
 
             // Merged output name
             string outPath = Path.Combine(vrtDir, s["OutName"] ?? "segments.geojson");
@@ -160,7 +186,7 @@ namespace TreeCrowns.Services
             // Build args (note: no more weight_height/weight_density)
             var args =
                 $"\"{segScript}\" " +
-                $"--ndsm \"{ndsmVrt}\" --count \"{countVrt}\" " +
+                $"--ndsm \"{ndsmVrt}\" --count \"{countVrt}\" --slope \"{slopeVrt}\" " +  // NEW
                 $"--out \"{outPath}\" --out_slic \"{outSlic}\" " +
                 $"--segments {segments} --compactness {compactness} --sigma {sigma} " +
                 $"--merge_threshold {mergeThr} --min_area_m2 {minArea}";
