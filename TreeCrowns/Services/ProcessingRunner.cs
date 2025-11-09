@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Configuration;
 using System.Diagnostics;
 using System.Globalization;
+using TreeCrowns.Models;
 
 namespace TreeCrowns.Services
 {
@@ -9,8 +10,10 @@ namespace TreeCrowns.Services
         private readonly IConfiguration _cfg;
         public ProcessingRunner(IConfiguration cfg) => _cfg = cfg;
 
-        public async Task RunStep1Async(CancellationToken ct)
+        public async Task RunStep1Async(CancellationToken ct, RunStep1Options? opts = null)
         {
+            opts ??= new RunStep1Options();
+
             var p = _cfg.GetSection("Processing");
             string inDir = p["InputDir"]!;
             string outDir = p["OutputDir"]!;
@@ -20,20 +23,16 @@ namespace TreeCrowns.Services
             string gdalBuildVrt = p["GdalBuildVrt"]!;
             string gdalTranslate = p["GdalTranslate"]!;
             string gdalAddo = p["GdalAddo"]!;
+            string gdalDem = p["GdalDem"]!;
             string crs = p["TargetCRS"]!;
             double cell = double.Parse(p["CellSize"]!, CultureInfo.InvariantCulture);
 
-            // create settings to run slope
-            string gdalDem = p["GdalDem"]!;                              
-            var slopeSec = p.GetSection("Slope");                        
-            bool slopePercent = string.Equals(                           
-                slopeSec["Units"], "percent", StringComparison.OrdinalIgnoreCase);
-            bool slopeUseZT = string.Equals(                             
-                slopeSec["Algorithm"], "ZevenbergenThorne", StringComparison.OrdinalIgnoreCase);
-            bool slopeComputeEdges = bool.TryParse(                      
-                slopeSec["ComputeEdges"], out var ce) ? ce : true;
-            double slopeScale = double.Parse(                            
-                slopeSec["Scale"] ?? "1.0", CultureInfo.InvariantCulture);
+            // Slope options
+            var slopeSec = p.GetSection("Slope");
+            bool slopePercent = string.Equals(slopeSec["Units"], "percent", StringComparison.OrdinalIgnoreCase);
+            bool slopeUseZT = string.Equals(slopeSec["Algorithm"], "ZevenbergenThorne", StringComparison.OrdinalIgnoreCase);
+            bool slopeComputeEdges = bool.TryParse(slopeSec["ComputeEdges"], out var ce) ? ce : true;
+            double slopeScale = double.Parse(slopeSec["Scale"] ?? "1.0", CultureInfo.InvariantCulture);
 
             Directory.CreateDirectory(outDir);
 
@@ -55,35 +54,57 @@ namespace TreeCrowns.Services
                 var nds = Path.Combine(tileOut, "ndsm.tif");
                 var slp = Path.Combine(tileOut, "slope.tif");
 
-                await RunPdalPipelineAsync(pdal, "Pipelines/dtm.json", las, crs, dtm, cell, tileOut, ct);
-                await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct);
-                await RunPdalPipelineAsync(pdal, "Pipelines/count.json", las, crs, cnt, cell, tileOut, ct);
+                // DTM
+                if (opts.MakeDTM)
+                    await RunPdalPipelineAsync(pdal, "Pipelines/dtm.json", las, crs, dtm, cell, tileOut, ct);
 
-                // nDSM = DSM - DTM (use RunToolAsync to support .py or .exe)
-                var ndsmArgs = $"-A \"{dsm}\" -B \"{dtm}\" --outfile=\"{nds}\" --calc=\"A-B\" --NoDataValue=-9999";
-                await RunToolAsync(gdalCalc, python, ndsmArgs, tileOut, ct);
+                // DSM
+                if (opts.MakeDSM)
+                    await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct);
 
-                // gdaldem slope <in> <out> [options]
-                var slopeArgs =
-                    $"slope \"{nds}\" \"{slp}\" " +
-                    (slopePercent ? "-p " : "") +
-                    $"-s {slopeScale.ToString(CultureInfo.InvariantCulture)} " +
-                    (slopeComputeEdges ? "-compute_edges " : "") +
-                    (slopeUseZT ? "-alg ZevenbergenThorne" : "");
-                await RunToolAsync(gdalDem, python, slopeArgs, tileOut, ct);
+                // COUNT (point density)
+                if (opts.MakeCount)
+                    await RunPdalPipelineAsync(pdal, "Pipelines/count.json", las, crs, cnt, cell, tileOut, ct);
+
+                // nDSM = DSM - DTM
+                if (opts.MakeNDSM)
+                {
+                    if (!File.Exists(dsm) || !File.Exists(dtm))
+                        throw new InvalidOperationException("nDSM requested but DSM/DTM not present. Enable DSM and DTM.");
+                    var ndsmArgs = $"-A \"{dsm}\" -B \"{dtm}\" --outfile=\"{nds}\" --calc=\"A-B\" --NoDataValue=-9999";
+                    await RunToolAsync(gdalCalc, python, ndsmArgs, tileOut, ct);
+                }
+
+                // Slope from nDSM
+                if (opts.MakeSlope)
+                {
+                    if (!File.Exists(nds))
+                        throw new InvalidOperationException("Slope requested but nDSM not present. Enable nDSM.");
+                    var slopeArgs =
+                        $"slope \"{nds}\" \"{slp}\" " +
+                        (slopePercent ? "-p " : "") +
+                        $"-s {slopeScale.ToString(CultureInfo.InvariantCulture)} " +
+                        (slopeComputeEdges ? "-compute_edges " : "") +
+                        (slopeUseZT ? "-alg ZevenbergenThorne" : "");
+                    await RunToolAsync(gdalDem, python, slopeArgs, tileOut, ct);
+                }
             }
 
-            // ---- Build VRT mosaics ----
-            await BuildVrtAsync("dsm", outDir, gdalBuildVrt, python, ct);
-            await BuildVrtAsync("dtm", outDir, gdalBuildVrt, python, ct);
-            await BuildVrtAsync("ndsm", outDir, gdalBuildVrt, python, ct);
-            await BuildVrtAsync("numberofpoints", outDir, gdalBuildVrt, python, ct);
-            await BuildVrtAsync("slope", outDir, gdalBuildVrt, python, ct);
+            // Build VRT mosaics (only for selected products)
+            if (opts.BuildMosaics)
+            {
+                if (opts.MakeDSM) await BuildVrtAsync("dsm", outDir, gdalBuildVrt, python, ct);
+                if (opts.MakeDTM) await BuildVrtAsync("dtm", outDir, gdalBuildVrt, python, ct);
+                if (opts.MakeNDSM) await BuildVrtAsync("ndsm", outDir, gdalBuildVrt, python, ct);
+                if (opts.MakeCount) await BuildVrtAsync("numberofpoints", outDir, gdalBuildVrt, python, ct);
+                if (opts.MakeSlope) await BuildVrtAsync("slope", outDir, gdalBuildVrt, python, ct);
+            }
 
-            // Optional: translate + add pyramids (example for DSM)
-            // await TranslateAndPyramidAsync("dsm.vrt", "dsm_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
-            // await TranslateAndPyramidAsync("dtm.vrt", "dtm_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
-            // await TranslateAndPyramidAsync("ndsm.vrt","ndsm_mosaic.tif",outDir, gdalTranslate, gdalAddo, ct);
+            // Optional: translate + pyramids, if you want compressed mosaics later
+            // await TranslateAndPyramidAsync("dsm.vrt",   "dsm_mosaic.tif",   outDir, gdalTranslate, gdalAddo, ct);
+            // await TranslateAndPyramidAsync("dtm.vrt",   "dtm_mosaic.tif",   outDir, gdalTranslate, gdalAddo, ct);
+            // await TranslateAndPyramidAsync("ndsm.vrt",  "ndsm_mosaic.tif",  outDir, gdalTranslate, gdalAddo, ct);
+            // await TranslateAndPyramidAsync("slope.vrt", "slope_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
         }
 
         private async Task RunPdalPipelineAsync(

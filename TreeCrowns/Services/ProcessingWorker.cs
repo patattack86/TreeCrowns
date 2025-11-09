@@ -1,5 +1,8 @@
 ﻿using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Threading.Tasks;
+using TreeCrowns.Models;     // <-- NEW: for RunStep1Options
+using TreeCrowns.Services;
 
 namespace TreeCrowns.Services
 {
@@ -20,36 +23,44 @@ namespace TreeCrowns.Services
         {
             await foreach (var job in _queue.DequeueAllAsync(stoppingToken))
             {
-                if (stoppingToken.IsCancellationRequested) break;
+                if (stoppingToken.IsCancellationRequested)
+                    break;
 
                 try
                 {
-                    _log.LogInformation("Starting job {Job}", job);
+                    _log.LogInformation("Dequeued job Kind={Kind}", job.Kind);
 
-                    switch (job)
+                    switch (job.Kind)
                     {
                         case "Step1_AllTiles":
-                            await _runner.RunStep1Async(stoppingToken);
-                            break;
+                            {
+                                var opts = job.Payload as RunStep1Options ?? new RunStep1Options();
+                                _log.LogInformation("Starting Step1 with options: {@opts}", opts);
+                                await _runner.RunStep1Async(stoppingToken, opts);
+                                _log.LogInformation("Finished Step1");
+                                break;
+                            }
 
                         case "Segmentation":
-                            await _runner.RunSegmentationAsync(stoppingToken);
-                            break;
+                            {
+                                _log.LogInformation("Starting Segmentation");
+                                await _runner.RunSegmentationAsync(stoppingToken);
+                                _log.LogInformation("Finished Segmentation");
+                                break;
+                            }
 
                         default:
-                            _log.LogWarning("Unknown job '{Job}'. Skipping.", job);
+                            _log.LogWarning("Unknown job kind '{Kind}'. Skipping.", job.Kind);
                             break;
                     }
-
-                    _log.LogInformation("Completed job {Job}", job);
                 }
                 catch (OperationCanceledException)
                 {
-                    _log.LogWarning("Job {Job} canceled.", job);
+                    _log.LogWarning("Job {Kind} canceled.", job.Kind);
                 }
                 catch (Exception ex)
                 {
-                    _log.LogError(ex, "Job {Job} failed", job);
+                    _log.LogError(ex, "Job {Kind} failed", job.Kind);
                 }
             }
         }

@@ -1,4 +1,5 @@
-﻿@{
+﻿@model TreeCrowns.Models.RunStep1Options
+@{
     ViewData["Title"] = "Processing";
 }
 
@@ -9,15 +10,64 @@
     <div class="alert alert-info">@TempData["msg"]</div>
 }
 
-<!-- Step 1 -->
+<!-- Step 1 with checkboxes (Tag Helpers) -->
 <form id="formStep1" asp-controller="Processing" asp-action="RunStep1" method="post" class="mb-3">
     @Html.AntiForgeryToken()
+
+    <div class="card mb-2">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="MakeDTM" />
+                        <label class="form-check-label" asp-for="MakeDTM">Create DTM</label>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="MakeDSM" />
+                        <label class="form-check-label" asp-for="MakeDSM">Create DSM</label>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="MakeCount" />
+                        <label class="form-check-label" asp-for="MakeCount">Create Point Density</label>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="MakeNDSM" />
+                        <label class="form-check-label" asp-for="MakeNDSM">Create nDSM</label>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="MakeSlope" />
+                        <label class="form-check-label" asp-for="MakeSlope">Create Slope (from nDSM)</label>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" asp-for="BuildMosaics" />
+                        <label class="form-check-label" asp-for="BuildMosaics">Build VRT mosaics</label>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <button id="btnStep1" type="submit" class="btn btn-primary">
         Run Step 1 (Per-file rasters + mosaics)
     </button>
 </form>
 
-<!-- Segmentation -->
+<!-- Segmentation form stays as-is -->
 <form id="formSeg" asp-controller="Processing" asp-action="RunSegmentation" method="post" class="mb-3">
     @Html.AntiForgeryToken()
     <button id="btnSeg" type="submit" class="btn btn-success">
@@ -26,8 +76,7 @@
 </form>
 
 <p class="text-muted">
-    Step 1 builds DTM/DSM/COUNT and nDSM for each LAS/LAZ and then creates VRT mosaics.
-    Segmentation reads <code>ndsm.vrt</code> + <code>count.vrt</code> and writes <code>segments.geojson</code>.
+    Choose which surfaces to build; mosaics will include only the selected surfaces.
 </p>
 
 @section Scripts {
@@ -41,22 +90,16 @@
 
             function wireSingleSubmit(form, btn, busyText) {
                 if (!form || !btn) return;
-
                 form.addEventListener('submit', function () {
-                    // if already marked busy, just let it submit again (no preventDefault)
                     if (form.dataset.busy === '1') return;
-
                     form.dataset.busy = '1';
                     btn.disabled = true;
                     btn.textContent = busyText || 'Processing…';
-
-                    // also disable any other submit controls in the form
-                    form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach(el => {
+                    form.querySelectorAll('button[type="submit"],input[type="submit"]').forEach(el => {
                         if (el !== btn) el.disabled = true;
                     });
                 });
             }
-
             wireSingleSubmit(formStep1, btnStep1, 'Queuing…');
             wireSingleSubmit(formSeg,   btnSeg,   'Queuing…');
         });
