@@ -1,18 +1,25 @@
 {
   "pipeline": [
-    "${LAS}",
+    {
+      "type": "readers.las",
+      "filename": "${LAS}"
+    },
     {
       "type": "filters.reprojection",
       "in_srs": "EPSG:6551",
       "out_srs": "${CRS}"
     },
     {
+      "type": "filters.expression",
+      "expression": "${RETURNS_EXPR}"
+    },
+    {
       "type": "writers.gdal",
       "filename": "${OUT}",
       "gdaldriver": "GTiff",
       "output_type": "count",
-      "resolution": 1.0,
-      "data_type": "float32",
+      "resolution": 1,
+      "data_type": "uint32",
       "nodata": 0
     }
   ]

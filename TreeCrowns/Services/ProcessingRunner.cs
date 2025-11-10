@@ -10,6 +10,18 @@ namespace TreeCrowns.Services
         private readonly IConfiguration _cfg;
         public ProcessingRunner(IConfiguration cfg) => _cfg = cfg;
 
+        // NEW: Map UI radio to a PDAL filters.expression string
+        private static string MapReturnPolicyToExpression(ReturnPolicy policy)
+        {
+            return policy switch
+            {
+                // Last or Only OR Ground
+                ReturnPolicy.LastOnly => "(ReturnNumber == NumberOfReturns) || (Classification == 2)",
+                ReturnPolicy.FirstOrOnly => "(ReturnNumber == 1) || (NumberOfReturns == 1)",
+                _ => "1 == 1" // All
+            };
+        }
+
         public async Task RunStep1Async(CancellationToken ct, RunStep1Options? opts = null)
         {
             opts ??= new RunStep1Options();
@@ -34,6 +46,9 @@ namespace TreeCrowns.Services
             bool slopeComputeEdges = bool.TryParse(slopeSec["ComputeEdges"], out var ce) ? ce : true;
             double slopeScale = double.Parse(slopeSec["Scale"] ?? "1.0", CultureInfo.InvariantCulture);
 
+            // NEW: compute the returns expression once per run
+            string returnsExpr = MapReturnPolicyToExpression(opts.ReturnPolicy);
+
             Directory.CreateDirectory(outDir);
 
             var lasFiles = Directory.EnumerateFiles(inDir, "*.la?", SearchOption.TopDirectoryOnly).ToList();
@@ -56,15 +71,15 @@ namespace TreeCrowns.Services
 
                 // DTM
                 if (opts.MakeDTM)
-                    await RunPdalPipelineAsync(pdal, "Pipelines/dtm.json", las, crs, dtm, cell, tileOut, ct);
+                    await RunPdalPipelineAsync(pdal, "Pipelines/dtm.json", las, crs, dtm, cell, tileOut, ct, returnsExpr); // CHANGED
 
                 // DSM
                 if (opts.MakeDSM)
-                    await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct);
+                    await RunPdalPipelineAsync(pdal, "Pipelines/dsm.json", las, crs, dsm, cell, tileOut, ct, returnsExpr); // CHANGED
 
                 // COUNT (point density)
                 if (opts.MakeCount)
-                    await RunPdalPipelineAsync(pdal, "Pipelines/count.json", las, crs, cnt, cell, tileOut, ct);
+                    await RunPdalPipelineAsync(pdal, "Pipelines/count.json", las, crs, cnt, cell, tileOut, ct, returnsExpr); // CHANGED
 
                 // nDSM = DSM - DTM
                 if (opts.MakeNDSM)
@@ -100,29 +115,35 @@ namespace TreeCrowns.Services
                 if (opts.MakeSlope) await BuildVrtAsync("slope", outDir, gdalBuildVrt, python, ct);
             }
 
-            // Optional: translate + pyramids, if you want compressed mosaics later
-            // await TranslateAndPyramidAsync("dsm.vrt",   "dsm_mosaic.tif",   outDir, gdalTranslate, gdalAddo, ct);
-            // await TranslateAndPyramidAsync("dtm.vrt",   "dtm_mosaic.tif",   outDir, gdalTranslate, gdalAddo, ct);
-            // await TranslateAndPyramidAsync("ndsm.vrt",  "ndsm_mosaic.tif",  outDir, gdalTranslate, gdalAddo, ct);
-            // await TranslateAndPyramidAsync("slope.vrt", "slope_mosaic.tif", outDir, gdalTranslate, gdalAddo, ct);
+            // Optional: translate + pyramids...
         }
 
+        // CHANGED: added returnsExpr param + placeholder replacement
         private async Task RunPdalPipelineAsync(
-            string pdalExe, string templateRelPath, string las, string crs, string outTif, double cell,
-            string workingDir, CancellationToken ct)
+            string pdalExe,
+            string templateRelPath,
+            string las,
+            string crs,
+            string outTif,
+            double cell,
+            string workingDir,
+            CancellationToken ct,
+            string returnsExpr) // NEW
         {
-            var tpl = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, templateRelPath), ct);
+            var tplPath = Path.Combine(AppContext.BaseDirectory, templateRelPath);
+            var tpl = await File.ReadAllTextAsync(tplPath, ct);
+
             tpl = tpl.Replace("${LAS}", las.Replace("\\", "/"))
                      .Replace("${CRS}", crs)
                      .Replace("${OUT}", outTif.Replace("\\", "/"))
-                     .Replace("${CELL}", cell.ToString(CultureInfo.InvariantCulture));
+                     .Replace("${CELL}", cell.ToString(CultureInfo.InvariantCulture))
+                     .Replace("${RETURNS_EXPR}", returnsExpr); // NEW
 
             var tmpJson = Path.ChangeExtension(outTif, ".json");
             await File.WriteAllTextAsync(tmpJson, tpl, ct);
 
             await RunProcessAsync(pdalExe, $"pipeline \"{tmpJson}\"", workingDir, ct);
         }
-
 
         /// Runs a tool that may be a .py or a native .exe.
         private async Task RunToolAsync(string toolPath, string pythonPath, string args, string workingDir, CancellationToken ct)
@@ -137,20 +158,15 @@ namespace TreeCrowns.Services
             }
         }
 
-
         /// Builds a VRT for all per-tile TIFFs of a given surface name using -input_file_list.
-        /// surfaceName: e.g., "dsm", "dtm", "ndsm", or "numberofpoints"
         private async Task BuildVrtAsync(string surfaceName, string outDir, string gdalBuildVrt, string pythonPath, CancellationToken ct)
         {
-            // Find all ...\surfaceName.tif under outDir
             var tifs = Directory.EnumerateFiles(outDir, $"{surfaceName}.tif", SearchOption.AllDirectories).ToList();
             if (!tifs.Any()) return;
 
-            // Write list file (one path per line)
             var listPath = Path.Combine(outDir, $"{surfaceName}_list.txt");
             await File.WriteAllLinesAsync(listPath, tifs, ct);
 
-            // gdalbuildvrt -input_file_list "<list.txt>" "<surfaceName>.vrt"
             var args = $"-input_file_list \"{listPath}\" \"{surfaceName}.vrt\"";
             await RunToolAsync(gdalBuildVrt, pythonPath, args, outDir, ct);
         }
@@ -160,13 +176,11 @@ namespace TreeCrowns.Services
             var p = _cfg.GetSection("Processing");
             var s = _cfg.GetSection("Segmentation");
 
-            // Script + python
             string python = p["PythonPath"]!;
             string segScript = Path.Combine(AppContext.BaseDirectory, "Processors", "segment_superpixels.py");
             if (!File.Exists(segScript))
                 throw new FileNotFoundException($"Segmentation script not found at {segScript}");
 
-            // Inputs/outputs (VRTs from Step 1)
             string vrtDir = s["UseVrtFolder"] ?? p["OutputDir"]!;
             string ndsmVrt = Path.Combine(vrtDir, "ndsm.vrt");
             string countVrt = File.Exists(Path.Combine(vrtDir, "count.vrt"))
@@ -176,38 +190,31 @@ namespace TreeCrowns.Services
             if (!File.Exists(slopeVrt))
                 throw new FileNotFoundException($"Missing {slopeVrt}. Run Step 1 to build slope first.");
 
-            // Merged output name
             string outPath = Path.Combine(vrtDir, s["OutName"] ?? "segments.geojson");
 
-            // SLIC (raw) output name (optional override)
             string outSlic = s["SlicOutName"];
             if (string.IsNullOrWhiteSpace(outSlic))
             {
-                // default to <OutName>_slic.geojson
                 var baseName = Path.GetFileNameWithoutExtension(outPath);
                 outSlic = baseName + "_slic.geojson";
             }
-            // ensure it lands in the same folder as the VRTs
             outSlic = Path.Combine(vrtDir, outSlic);
 
-            // Sanity checks
             if (!File.Exists(ndsmVrt))
                 throw new FileNotFoundException($"Missing {ndsmVrt}. Run Step 1 to build VRTs first.");
             if (!File.Exists(countVrt))
                 throw new FileNotFoundException($"Missing {countVrt}. Run Step 1 to build VRTs first.");
 
-            // Parameters
-            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var inv = CultureInfo.InvariantCulture;
             int segments = int.Parse(s["Segments"] ?? "8000", inv);
             double compactness = double.Parse(s["Compactness"] ?? "10.0", inv);
             double sigma = double.Parse(s["Sigma"] ?? "1.0", inv);
             double mergeThr = double.Parse(s["MergeThreshold"] ?? "0.08", inv);
             double minArea = double.Parse(s["MinAreaM2"] ?? "4.0", inv);
 
-            // Build args (note: no more weight_height/weight_density)
             var args =
                 $"\"{segScript}\" " +
-                $"--ndsm \"{ndsmVrt}\" --count \"{countVrt}\" --slope \"{slopeVrt}\" " +  // NEW
+                $"--ndsm \"{ndsmVrt}\" --count \"{countVrt}\" --slope \"{slopeVrt}\" " +
                 $"--out \"{outPath}\" --out_slic \"{outSlic}\" " +
                 $"--segments {segments} --compactness {compactness} --sigma {sigma} " +
                 $"--merge_threshold {mergeThr} --min_area_m2 {minArea}";
@@ -226,7 +233,6 @@ namespace TreeCrowns.Services
             await RunProcessAsync(gdalAddo, addoArgs, outDir, ct);
         }
 
-
         private async Task RunProcessAsync(string fileName, string args, string workingDir, CancellationToken ct)
         {
             var psi = new ProcessStartInfo(fileName, args)
@@ -238,11 +244,10 @@ namespace TreeCrowns.Services
                 CreateNoWindow = true
             };
 
-            // Pull Env block from config
+            // Env block (GDAL/PROJ) from config
             var envSection = _cfg.GetSection("Processing").GetSection("Env");
             if (envSection.Exists())
             {
-                // Prepend PATH (very important for GDAL/PROJ DLLs on Windows)
                 var prefix = envSection["PATH_PREFIX"];
                 if (!string.IsNullOrWhiteSpace(prefix))
                 {
@@ -250,7 +255,6 @@ namespace TreeCrowns.Services
                     psi.EnvironmentVariables["PATH"] = prefix + ";" + currentPath;
                 }
 
-                // Set GDAL/PROJ vars
                 var gdalData = envSection["GDAL_DATA"];
                 var projLib = envSection["PROJ_LIB"];
                 if (!string.IsNullOrWhiteSpace(gdalData)) psi.EnvironmentVariables["GDAL_DATA"] = gdalData;
@@ -265,8 +269,5 @@ namespace TreeCrowns.Services
             if (proc.ExitCode != 0)
                 throw new Exception($"{Path.GetFileName(fileName)} failed ({proc.ExitCode})\n{stderr}\n{stdout}");
         }
-
-
-
     }
 }

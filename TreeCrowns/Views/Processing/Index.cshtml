@@ -10,12 +10,38 @@
     <div class="alert alert-info">@TempData["msg"]</div>
 }
 
-<!-- Step 1 with checkboxes (Tag Helpers) -->
 <form id="formStep1" asp-controller="Processing" asp-action="RunStep1" method="post" class="mb-3">
     @Html.AntiForgeryToken()
 
     <div class="card mb-2">
         <div class="card-body">
+
+            <!-- NEW: Returns selection row -->
+            <h5 class="card-title mb-3">Create Per Tile Rasters</h5>
+            <div class="row align-items-center mb-3">
+                <div class="col-auto">
+                    <strong>Select Returns</strong>
+                </div>
+                <div class="col">
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio"
+                               asp-for="ReturnPolicy" value="All" id="rpAll" />
+                        <label class="form-check-label" for="rpAll">All</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio"
+                               asp-for="ReturnPolicy" value="LastOnly" id="rpLastOnly" />
+                        <label class="form-check-label" for="rpLastOnly">Last Only</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input" type="radio"
+                               asp-for="ReturnPolicy" value="FirstOrOnly" id="rpFirstOrOnly" />
+                        <label class="form-check-label" for="rpFirstOrOnly">First or Only</label>
+                    </div>
+                </div>
+            </div>
+            <!-- /NEW -->
+            <!-- Existing product checkboxes -->
             <div class="row g-3">
                 <div class="col-6 col-md-4">
                     <div class="form-check">
@@ -67,7 +93,7 @@
     </button>
 </form>
 
-<!-- Segmentation form stays as-is -->
+<!-- Segmentation form unchanged -->
 <form id="formSeg" asp-controller="Processing" asp-action="RunSegmentation" method="post" class="mb-3">
     @Html.AntiForgeryToken()
     <button id="btnSeg" type="submit" class="btn btn-success">
