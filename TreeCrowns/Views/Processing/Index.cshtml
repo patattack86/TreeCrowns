@@ -13,10 +13,59 @@
 <form id="formStep1" asp-controller="Processing" asp-action="RunStep1" method="post" class="mb-3">
     @Html.AntiForgeryToken()
 
+    <!-- NEW: Pre Processing Selections -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <h5 class="card-title mb-3">Pre Processing Selections</h5>
+
+            <div class="row g-3">
+                <div class="col-12 col-md-4">
+                    <label class="form-label" for="BlobContainer">Container</label>
+                    <input type="text" class="form-control" id="BlobContainer" value="inputs" />
+                    <div class="form-text">e.g. <code>inputs</code>, <code>outputs</code></div>
+                </div>
+
+                <div class="col-12 col-md-8">
+                    <label class="form-label" for="BlobPrefix">Path Prefix</label>
+                    <input type="text" class="form-control" id="BlobPrefix" placeholder="projects/demo/inputs" />
+                    <div class="form-text">Blobs under this prefix will be listed/processed later.</div>
+                </div>
+            </div>
+
+            <!-- Quick actions -->
+            <div class="mt-3 d-flex gap-2">
+                <button type="button" id="btnBrowseBlobs" class="btn btn-outline-secondary">
+                    Browse blobs…
+                </button>
+            </div>
+
+            <!-- Simple server-side upload (posts to StorageController.Upload) -->
+            <div class="mt-3">
+                <form asp-controller="Storage" asp-action="Upload" method="post" enctype="multipart/form-data" class="border rounded p-3">
+                    @Html.AntiForgeryToken()
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <label class="form-label">Container</label>
+                            <input class="form-control" name="container" id="UploadContainer" value="inputs">
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label">Path prefix</label>
+                            <input class="form-control" name="prefix" id="UploadPrefix" placeholder="projects/demo/inputs">
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <input type="file" name="files" multiple class="form-control">
+                    </div>
+                    <button class="btn btn-primary mt-2" type="submit">Upload</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <!-- /NEW: Pre Processing Selections -->
+
     <div class="card mb-2">
         <div class="card-body">
-
-            <!-- NEW: Returns selection row -->
+            <!-- Returns selection row -->
             <h5 class="card-title mb-3">Create Per Tile Rasters</h5>
             <div class="row align-items-center mb-3">
                 <div class="col-auto">
@@ -31,7 +80,7 @@
                     <div class="form-check form-check-inline">
                         <input class="form-check-input" type="radio"
                                asp-for="ReturnPolicy" value="LastOnly" id="rpLastOnly" />
-                        <label class="form-check-label" for="rpLastOnly">Last Only</label>
+                        <label class="form-check-label" for="rpLastOnly">Last/Only + Ground</label>
                     </div>
                     <div class="form-check form-check-inline">
                         <input class="form-check-input" type="radio"
@@ -40,7 +89,7 @@
                     </div>
                 </div>
             </div>
-            <!-- /NEW -->
+
             <!-- Existing product checkboxes -->
             <div class="row g-3">
                 <div class="col-6 col-md-4">
@@ -114,6 +163,7 @@
             const formSeg   = document.getElementById('formSeg');
             const btnSeg    = document.getElementById('btnSeg');
 
+            // Prevent double submit
             function wireSingleSubmit(form, btn, busyText) {
                 if (!form || !btn) return;
                 form.addEventListener('submit', function () {
@@ -128,6 +178,31 @@
             }
             wireSingleSubmit(formStep1, btnStep1, 'Queuing…');
             wireSingleSubmit(formSeg,   btnSeg,   'Queuing…');
+
+            // Quick "Browse blobs" helper: opens /storage/list with current container/prefix in a new tab
+            const btnBrowse = document.getElementById('btnBrowseBlobs');
+            const inpCont   = document.getElementById('BlobContainer');
+            const inpPref   = document.getElementById('BlobPrefix');
+            const upCont    = document.getElementById('UploadContainer');
+            const upPref    = document.getElementById('UploadPrefix');
+
+            if (btnBrowse) {
+                btnBrowse.addEventListener('click', function () {
+                    const c = encodeURIComponent(inpCont.value || 'inputs');
+                    const p = encodeURIComponent(inpPref.value || '');
+                    const url = `/storage/list?container=${c}&prefix=${p}`;
+                    window.open(url, '_blank');
+                });
+            }
+
+            // Keep upload form container/prefix in sync with the top inputs
+            function syncUploadFields() {
+                if (upCont && inpCont) upCont.value = inpCont.value || 'inputs';
+                if (upPref && inpPref) upPref.value = inpPref.value || '';
+            }
+            inpCont?.addEventListener('change', syncUploadFields);
+            inpPref?.addEventListener('change', syncUploadFields);
+            syncUploadFields();
         });
     </script>
 }

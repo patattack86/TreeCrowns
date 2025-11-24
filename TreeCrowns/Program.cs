@@ -1,7 +1,6 @@
 using TreeCrowns.Models;
 using TreeCrowns.Services;
 
-
 var builder = WebApplication.CreateBuilder(args);
 
 // 1) MVC & other framework services
@@ -11,10 +10,18 @@ builder.Services.AddMemoryCache();
 // 2) YOUR app services (register before Build)
 builder.Services.AddSingleton<ProcessingQueue>();
 builder.Services.AddSingleton<ProcessingRunner>();
-builder.Services.AddHostedService<ProcessingWorker>();
 
-// Add services to the container.
-//builder.Services.AddControllersWithViews();
+// 3) BlobFactory service
+builder.Services.AddSingleton<BlobFactory>();
+
+// ?? NEW: Allow turning the background worker off via config (e.g., in Production)
+var disableWorker = builder.Configuration.GetValue<bool>("DisableWorker");
+if (!disableWorker)
+{
+    builder.Services.AddHostedService<ProcessingWorker>();
+}
+
+// Bind strongly-typed options
 builder.Services.Configure<ProcessingOptions>(builder.Configuration.GetSection("Processing"));
 
 var app = builder.Build();
@@ -23,7 +30,6 @@ var app = builder.Build();
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Home/Error");
-    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
     app.UseHsts();
 }
 
@@ -34,6 +40,7 @@ app.UseRouting();
 
 app.UseAuthorization();
 
+// Default route — keep as-is (your /Processing page still works via nav)
 app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Home}/{action=Index}/{id?}");
